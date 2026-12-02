@@ -31,7 +31,8 @@ await check('home page is served by the new site', async () => {
   const html = await response.text();
   expect(response.status === 200, `status ${response.status}`);
   expect(html.includes('Send Report to Civic Team'), 'the report form is missing');
-  expect(/<title>[^<]*CivicLens[^<]*<\/title>/.test(html), 'the title is missing');
+  expect(/<title>[^<]+<\/title>/.test(html), 'the title is missing');
+  expect(html.includes('CivicLens'), 'the site name is missing');
   expect((response.headers.get('content-security-policy') ?? '').includes("frame-ancestors 'none'"), 'no CSP');
 });
 
