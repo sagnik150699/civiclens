@@ -52,6 +52,9 @@ export function Footer() {
             <Link href="/admin" className="transition-colors hover:text-foreground" prefetch={false}>
               Staff Login
             </Link>
+            <Link href="/privacy" className="transition-colors hover:text-foreground" prefetch={false}>
+              Privacy
+            </Link>
           </nav>
         </div>
 

@@ -1,18 +1,26 @@
-const DEFAULT_SITE_URL = 'https://civiclens.codingliquids.com';
-const DEFAULT_CONTACT_URL = 'https://sagnikbhattacharya.com/contact';
-const DEFAULT_CONTACT_EMAIL = 'sagnikbhattacharya.com';
-const DEFAULT_PUBLISHER_URL = 'https://codingliquids.com';
+export const BASE_URL = 'https://civiclens.codingliquids.com';
 
-function trimTrailingSlash(value: string) {
-  return value.endsWith('/') ? value.slice(0, -1) : value;
-}
+export const SITE_NAME = 'CivicLens';
+
+/** Short id that ties signed and hashed values to this site. */
+export const SITE_ID = 'civiclens';
+
+/**
+ * Public identifier of the bot-check widget. It is meant to be visible in the
+ * page source; the matching secret lives only in the Worker's secret store,
+ * never in this repo.
+ *
+ * The key is empty in the "e2e" test mode, where the bot check is off. That
+ * cannot weaken production: there the server refuses every report and every
+ * sign-in that does not carry a token it could verify itself.
+ */
+export const TURNSTILE_SITE_KEY = import.meta.env.MODE === 'e2e' ? '' : '0x4AAAAAAGcmftU_ym456WwH';
 
 export const siteConfig = {
-  name: 'CivicLens',
-  shortName: 'CivicLens',
+  name: SITE_NAME,
+  shortName: SITE_NAME,
   creator: 'Sagnik Bhattacharya',
   creatorUrl: 'https://sagnikbhattacharya.com',
-  publisher: 'Coding Liquids',
   tagline: 'White-label civic issue reporting software',
   description:
     'Proprietary white-label civic issue reporting software for municipalities, campuses, and managed communities. License a branded resident portal and staff dashboard, or acquire the platform outright with deployment and implementation guidance.',
@@ -43,36 +51,13 @@ export const siteConfig = {
     'white-label civic platform',
     'CivicLens',
     'Sagnik Bhattacharya',
-    'Coding Liquids',
   ],
-  get url() {
-    return trimTrailingSlash(
-      process.env.NEXT_PUBLIC_SITE_URL ?? process.env.SITE_URL ?? DEFAULT_SITE_URL
-    );
-  },
-  get ogImage() {
-    return `${this.url}/og-card.svg`;
-  },
-  get contactUrl() {
-    return process.env.NEXT_PUBLIC_CONTACT_URL ?? process.env.CONTACT_URL ?? DEFAULT_CONTACT_URL;
-  },
-  get contactEmail() {
-    return (
-      process.env.NEXT_PUBLIC_CONTACT_EMAIL ??
-      process.env.CONTACT_EMAIL ??
-      DEFAULT_CONTACT_EMAIL
-    );
-  },
-  get publisherUrl() {
-    return (
-      process.env.NEXT_PUBLIC_PUBLISHER_URL ??
-      process.env.PUBLISHER_URL ??
-      DEFAULT_PUBLISHER_URL
-    );
-  },
+  url: BASE_URL,
+  ogImage: `${BASE_URL}/og-card.svg`,
+  contactUrl: 'https://sagnikbhattacharya.com/contact',
 };
 
 export function getAbsoluteUrl(path = '/') {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return `${siteConfig.url}${normalizedPath}`;
+  return `${BASE_URL}${normalizedPath}`;
 }

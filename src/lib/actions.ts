@@ -1,103 +1,85 @@
-
 'use server';
 
-import { z } from 'zod';
-import { revalidatePath } from 'next/cache';
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
-import { type IssuePriority, type IssueReport, type IssueStatus, normalizeIssueRecord } from '@/lib/data';
-import { ISSUE_PRIORITIES, ISSUE_STATUSES } from './constants';
-import type { IssueReportFirestore } from './data';
+
 import {
-  SESSION_COOKIE_NAME,
-  SESSION_MAX_AGE_SECONDS,
-  createSessionToken,
-  parseAdminSession,
-  validateAdminCredentials,
-} from './auth';
+  SESSION_COOKIE,
+  SESSION_TTL_SECONDS,
+  compareCredentials,
+  endSession,
+  isSessionValid,
+  startSession,
+} from '@/lib/auth';
+import { readEnv } from '@/lib/cf-env';
+import type { IssueReport } from '@/lib/data';
+import { GuardError, describeError, guardError } from '@/lib/errors';
+import { TURNSTILE_FIELD, requireHuman, subjectFor } from '@/lib/human-check';
+import type { IssuePriority, IssueStatus } from '@/lib/issue-values';
+import { removePhoto } from '@/lib/photos';
+import { isRateLimited } from '@/lib/rate-limit';
+import { getRequestContext } from '@/lib/request-context';
+import { issueDetailsSchema, issueIdSchema, statusUpdateSchema } from '@/lib/schemas';
+import {
+  giveBack,
+  hourPeriod,
+  quarterHourPeriod,
+  removeIssue,
+  setIssueDetails,
+  setIssueStatus,
+  takeCount,
+} from '@/lib/store';
 
 type AuthState = { success: boolean; message: string } | undefined;
 
+type StaffResult = { success: boolean; message: string; issue?: IssueReport };
+
 const UNAUTHORIZED_MESSAGE = 'You must be signed in as an administrator to do that.';
+const NOT_FOUND_MESSAGE = 'That report no longer exists.';
+
+/** Sign-in attempts one visitor may make per minute, per Worker instance. */
+const DEFAULT_BURST_PER_MINUTE = 10;
+/**
+ * Wrong sign-ins one visitor may make per quarter of an hour, and wrong
+ * passwords for the staff name from all visitors together per hour.
+ */
+const WRONG_SIGN_INS_PER_VISITOR = 5;
+const WRONG_SIGN_INS_PER_HOUR = 60;
+/** The count of guesses with another name is kept but never refuses anyone. */
+const NEVER_REFUSED = 1_000_000_000;
+
+function burstPerMinute(): number {
+  const configured = Number(readEnv('BURST_LIMIT_PER_MINUTE'));
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_BURST_PER_MINUTE;
+}
 
 /**
- * Server actions are publicly callable endpoints, so every admin-only action
- * re-checks the signed session cookie instead of relying on the middleware alone.
+ * Runs a staff action. A server action is a public address, so each one checks
+ * the session itself and never relies on the dashboard page being protected.
+ * Never throws: the result always says what happened.
  */
-async function getCurrentAdminSession() {
-  const cookieStore = await cookies();
-  return parseAdminSession(cookieStore.get(SESSION_COOKIE_NAME)?.value);
-}
-
-const updateStatusSchema = z.object({
-  id: z.string(),
-  status: z.enum(ISSUE_STATUSES),
-});
-
-const updateIssueDetailsSchema = z.object({
-  id: z.string().min(1),
-  status: z.enum(ISSUE_STATUSES),
-  priority: z.enum(ISSUE_PRIORITIES),
-  reason: z.string().trim().min(3, 'Add a short internal note.').max(240),
-  address: z.string().trim().min(3, 'Address is required.'),
-  lat: z.coerce.number().finite().min(-90).max(90),
-  lng: z.coerce.number().finite().min(-180).max(180),
-});
-
-export async function getIssues(): Promise<IssueReport[]> {
-  if (!(await getCurrentAdminSession())) {
-    return [];
-  }
-
+async function asStaff(name: string, work: () => Promise<StaffResult>): Promise<StaffResult> {
   try {
-    const { db } = getFirebaseAdmin();
-    const issuesCollection = db.collection('issues');
-    const issuesSnapshot = await issuesCollection.get();
-    
-    if (issuesSnapshot.empty) {
-      return [];
+    const context = await getRequestContext();
+    if (!context || !(await isSessionValid(context.getCookie(SESSION_COOKIE)))) {
+      return { success: false, message: UNAUTHORIZED_MESSAGE };
     }
-
-    const issues: IssueReport[] = issuesSnapshot.docs
-      .map((doc) => normalizeIssueRecord(doc.id, doc.data() as IssueReportFirestore))
-      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
-
-    return issues;
+    return await work();
   } catch (error) {
-    console.error('Error fetching issues from Firestore:', error);
-    return [];
+    if (error instanceof GuardError) return { success: false, message: error.message };
+    console.error(`Error in action ${name}:`, describeError(error));
+    return { success: false, message: 'That could not be saved. Please try again.' };
   }
 }
 
-export async function updateIssueStatus(id: string, status: IssueStatus) {
-  if (!(await getCurrentAdminSession())) {
-    return { success: false, message: UNAUTHORIZED_MESSAGE };
-  }
+export async function updateIssueStatus(id: string, status: IssueStatus): Promise<StaffResult> {
+  return asStaff('updateIssueStatus', async () => {
+    const validated = statusUpdateSchema.safeParse({ id, status });
+    if (!validated.success) return { success: false, message: 'Invalid data provided.' };
 
-  const validated = updateStatusSchema.safeParse({ id, status });
-
-  if (!validated.success) {
-    return { success: false, message: 'Invalid data provided.' };
-  }
-
-  try {
-    const { db } = getFirebaseAdmin();
-    const issueRef = db.collection('issues').doc(id);
-    await issueRef.update({ status });
-
-    const updatedSnapshot = await issueRef.get();
-
-    revalidatePath('/admin');
-    return {
-      success: true,
-      message: `Status updated to ${status}.`,
-      issue: normalizeIssueRecord(updatedSnapshot.id, updatedSnapshot.data() as IssueReportFirestore),
-    };
-  } catch (error) {
-    console.error('Error updating issue status:', error);
-    return { success: false, message: 'Failed to update status.' };
-  }
+    const issue = await setIssueStatus(validated.data.id, validated.data.status);
+    if (!issue) return { success: false, message: NOT_FOUND_MESSAGE };
+    return { success: true, message: `Status updated to ${issue.status}.`, issue };
+  });
 }
 
 export async function updateIssueDetails(input: {
@@ -108,82 +90,90 @@ export async function updateIssueDetails(input: {
   address: string;
   lat: number;
   lng: number;
-}) {
-  if (!(await getCurrentAdminSession())) {
-    return { success: false, message: UNAUTHORIZED_MESSAGE };
-  }
+}): Promise<StaffResult> {
+  return asStaff('updateIssueDetails', async () => {
+    const validated = issueDetailsSchema.safeParse(input);
+    if (!validated.success) {
+      return { success: false, message: validated.error.issues[0]?.message ?? 'Invalid issue update.' };
+    }
 
-  const validated = updateIssueDetailsSchema.safeParse(input);
-
-  if (!validated.success) {
-    return {
-      success: false,
-      message: validated.error.issues[0]?.message ?? 'Invalid issue update.',
-    };
-  }
-
-  try {
-    const { db } = getFirebaseAdmin();
-    const issueRef = db.collection('issues').doc(validated.data.id);
-
-    await issueRef.update({
-      status: validated.data.status,
-      priority: validated.data.priority,
-      reason: validated.data.reason,
-      address: validated.data.address,
-      location: {
-        lat: validated.data.lat,
-        lng: validated.data.lng,
-      },
-    });
-
-    const updatedSnapshot = await issueRef.get();
-
-    revalidatePath('/admin');
-
-    return {
-      success: true,
-      message: 'Issue details updated.',
-      issue: normalizeIssueRecord(updatedSnapshot.id, updatedSnapshot.data() as IssueReportFirestore),
-    };
-  } catch (error) {
-    console.error('Error updating issue details:', error);
-    return {
-      success: false,
-      message: 'Failed to update issue details.',
-    };
-  }
-}
-
-export async function login(_prevState: AuthState, formData: FormData): Promise<AuthState> {
-  const username = String(formData.get('username') ?? '');
-  const password = String(formData.get('password') ?? '');
-  const validation = validateAdminCredentials(username, password);
-
-  if (validation.success) {
-    const token = await createSessionToken(validation.session);
-    const cookieStore = await cookies();
-    cookieStore.set(SESSION_COOKIE_NAME, token, {
-      maxAge: SESSION_MAX_AGE_SECONDS,
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-    });
-    redirect('/admin');
-  }
-
-  return { success: false, message: validation.message };
-}
-
-export async function logout() {
-  const cookieStore = await cookies();
-  cookieStore.set(SESSION_COOKIE_NAME, '', {
-    expires: new Date(0),
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
+    const { id, ...details } = validated.data;
+    const issue = await setIssueDetails(id, details);
+    if (!issue) return { success: false, message: NOT_FOUND_MESSAGE };
+    return { success: true, message: 'Issue details updated.', issue };
   });
-  redirect(`/login`);
+}
+
+export async function deleteIssue(id: string): Promise<StaffResult> {
+  return asStaff('deleteIssue', async () => {
+    const validated = issueIdSchema.safeParse(id);
+    if (!validated.success) return { success: false, message: 'Invalid data provided.' };
+
+    const removed = await removeIssue(validated.data);
+    if (!removed) return { success: false, message: NOT_FOUND_MESSAGE };
+    if (removed.photoKey) await removePhoto(removed.photoKey);
+    return { success: true, message: 'Report deleted.' };
+  });
+}
+
+export async function login(_previous: AuthState, formData: FormData): Promise<AuthState> {
+  let signedIn = false;
+  try {
+    const context = await getRequestContext();
+    if (!context) throw guardError('unavailable');
+
+    // Limits are counted per visitor: one address, or the /64 of an IPv6 one.
+    if (isRateLimited(`sign-in:${context.scope}`, burstPerMinute())) throw guardError('rate_limited');
+    await requireHuman(formData.get(TURNSTILE_FIELD), context.ip, 'login');
+
+    // Each attempt takes its place in the counts before it can succeed, so
+    // attempts sent together cannot all be tried.
+    const subject = await subjectFor(context.scope);
+    const quarterHour = quarterHourPeriod();
+    const hour = hourPeriod();
+    if (!(await takeCount(quarterHour, 'sign-in', subject, WRONG_SIGN_INS_PER_VISITOR))) {
+      throw guardError('too_many_sign_ins');
+    }
+
+    const given = await compareCredentials(formData.get('username'), formData.get('password'));
+    // Guesses at the staff account are also counted in total, whoever sends
+    // them. A guess with another name can never work, so it counts only
+    // against the visitor who sent it: someone who does not know the staff
+    // name cannot use up the total and keep staff out. Both kinds do the same
+    // database work.
+    const total = given.nameMatches
+      ? { bucket: 'sign-in-all', limit: WRONG_SIGN_INS_PER_HOUR }
+      : { bucket: 'sign-in-other', limit: NEVER_REFUSED };
+    if (!(await takeCount(hour, total.bucket, 'all', total.limit))) throw guardError('too_many_sign_ins');
+
+    if (given.nameMatches && given.passwordMatches) {
+      // A sign-in that succeeded was not a guess: it does not count.
+      await Promise.all([giveBack(quarterHour, 'sign-in', subject), giveBack(hour, total.bucket, 'all')]);
+      const token = await startSession();
+      context.setCookie(SESSION_COOKIE, token, SESSION_TTL_SECONDS);
+      signedIn = true;
+    }
+  } catch (error) {
+    if (error instanceof GuardError) return { success: false, message: error.message };
+    console.error('Error in action login:', describeError(error));
+    return { success: false, message: 'Sign-in is not available right now. Please try again later.' };
+  }
+
+  // redirect() works by throwing, so it stays outside the try block above.
+  if (signedIn) redirect('/admin');
+  return { success: false, message: 'Invalid username or password.' };
+}
+
+export async function logout(): Promise<void> {
+  try {
+    const context = await getRequestContext();
+    if (context) {
+      const token = context.getCookie(SESSION_COOKIE);
+      context.setCookie(SESSION_COOKIE, '', 0);
+      await endSession(token);
+    }
+  } catch (error) {
+    console.error('Error in action logout:', describeError(error));
+  }
+  redirect('/login');
 }

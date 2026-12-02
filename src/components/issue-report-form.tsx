@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useActionState, useEffect, useRef, useState, useTransition, type FormEvent } from 'react';
 import dynamic from 'next/dynamic';
-import { useFormState, useFormStatus } from 'react-dom';
+import Link from 'next/link';
 import { submitIssue, type IssueFormState } from '@/lib/issue-actions';
+import { shrinkPhoto } from '@/lib/shrink-photo';
+import { TURNSTILE_FIELD, humanToken } from '@/lib/turnstile-client';
 import { ISSUE_CATEGORIES } from '@/lib/constants';
+import { MAX_ADDRESS_LENGTH, MAX_DESCRIPTION_LENGTH } from '@/lib/issue-values';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,
@@ -39,9 +42,7 @@ const LocationPickerMap = dynamic(() => import('@/components/location-picker-map
   loading: () => <Skeleton className="h-[280px] w-full rounded-xl" />,
 });
 
-function SubmitButton() {
-  const { pending } = useFormStatus();
-
+function SubmitButton({ pending }: { pending: boolean }) {
   return (
     <Button
       type="submit"
@@ -61,7 +62,10 @@ function SubmitButton() {
 }
 
 export function IssueReportForm() {
-  const [state, formAction] = useFormState(submitIssue, initialState);
+  const [state, formAction, isSending] = useActionState(submitIssue, initialState);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [, startTransition] = useTransition();
+  const [category, setCategory] = useState('');
   const [address, setAddress] = useState('');
   const [coordinates, setCoordinates] = useState({ lat: 0, lng: 0 });
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -72,6 +76,7 @@ export function IssueReportForm() {
 
   const resetForm = () => {
     formRef.current?.reset();
+    setCategory('');
     setAddress('');
     setCoordinates({ lat: 0, lng: 0 });
   };
@@ -92,9 +97,9 @@ export function IssueReportForm() {
             const response = await fetch(
               `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latCoord}&lon=${lngCoord}`
             );
-            const data = await response.json();
-            if (data && data.display_name) {
-              setAddress(data.display_name);
+            const data = (await response.json()) as { display_name?: unknown } | null;
+            if (typeof data?.display_name === 'string' && data.display_name) {
+              setAddress(data.display_name.slice(0, MAX_ADDRESS_LENGTH));
             } else {
               setAddress(`Near lat: ${latCoord.toFixed(4)}, lng: ${lngCoord.toFixed(4)}`);
             }
@@ -122,6 +127,35 @@ export function IssueReportForm() {
     }
   };
 
+  // Sending a report: make the photo smaller, run the quick human check, then
+  // hand the form to the server.
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isPreparing || isSending) return;
+
+    const formData = new FormData(event.currentTarget);
+    setIsPreparing(true);
+    try {
+      const photo = formData.get('photo');
+      if (photo instanceof File && photo.size > 0) {
+        formData.set('photo', await shrinkPhoto(photo));
+      }
+
+      const token = await humanToken('report');
+      if (token === null) {
+        setDialogTitle('Submission Error');
+        setDialogDescription('The quick human check did not complete. Please try again.');
+        setIsDialogOpen(true);
+        return;
+      }
+      if (token) formData.set(TURNSTILE_FIELD, token);
+
+      startTransition(() => formAction(formData));
+    } finally {
+      setIsPreparing(false);
+    }
+  };
+
   useEffect(() => {
     if (state?.message) {
       if (state.success) {
@@ -146,12 +180,7 @@ export function IssueReportForm() {
 
   return (
     <>
-      <form
-        ref={formRef}
-        action={formAction}
-        encType="multipart/form-data"
-        className="space-y-6"
-      >
+      <form ref={formRef} action={formAction} onSubmit={handleSubmit} className="space-y-6">
         <div className="rounded-[28px] border border-primary/10 bg-background/90 p-5 shadow-lg shadow-primary/5">
           <div className="inline-flex items-center rounded-full border border-primary/15 bg-primary/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-primary">
             Resident demo
@@ -189,7 +218,7 @@ export function IssueReportForm() {
 
         <div className="space-y-2 rounded-[28px] border border-border/70 bg-card/90 p-5 shadow-lg shadow-slate-900/5">
           <Label htmlFor="category">Category</Label>
-          <Select name="category" required>
+          <Select name="category" required value={category} onValueChange={setCategory}>
             <SelectTrigger id="category">
               <SelectValue placeholder="Select an issue category" />
             </SelectTrigger>
@@ -216,6 +245,7 @@ export function IssueReportForm() {
             name="description"
             placeholder="What happened, what should staff know, and what makes it urgent?"
             required
+            maxLength={MAX_DESCRIPTION_LENGTH}
             className="min-h-28"
           />
           {state?.errors?.description && (
@@ -232,6 +262,7 @@ export function IssueReportForm() {
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             required
+            maxLength={MAX_ADDRESS_LENGTH}
           />
           {state?.errors?.address && (
             <p className="text-sm font-medium text-destructive">{state.errors.address[0]}</p>
@@ -334,9 +365,13 @@ export function IssueReportForm() {
         </div>
 
         <div className="rounded-[28px] border border-primary/10 bg-primary/[0.03] p-5 shadow-lg shadow-primary/5">
-          <SubmitButton />
+          <SubmitButton pending={isPreparing || isSending} />
           <p className="mt-3 text-center text-xs leading-5 text-muted-foreground">
-            Buyers can white-label this flow for their own residents, staff, and operations teams.
+            This is a demo: what you send is stored and shown to CivicLens staff only. Please leave
+            out personal details.{' '}
+            <Link href="/privacy" className="underline underline-offset-2" prefetch={false}>
+              Privacy
+            </Link>
           </p>
         </div>
       </form>

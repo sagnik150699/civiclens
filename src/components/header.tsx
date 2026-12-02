@@ -1,10 +1,9 @@
 import Link from 'next/link';
-import { ArrowRight, LogOut, MapPinned } from 'lucide-react';
+import { ArrowRight, MapPinned } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { logout } from '@/lib/actions';
 import { siteConfig } from '@/lib/site';
 
-export function Header({ isLoggedIn }: { isLoggedIn: boolean }) {
+export function Header() {
   return (
     <header className="sticky top-0 z-50 border-b border-white/70 bg-background/85 backdrop-blur-xl">
       <div className="container flex h-16 items-center gap-4 px-4 md:px-6">
@@ -49,7 +48,7 @@ export function Header({ isLoggedIn }: { isLoggedIn: boolean }) {
         <div className="ml-auto flex items-center gap-2 md:ml-0">
           <Button asChild variant="ghost" className="hidden sm:inline-flex">
             <Link href="/admin" prefetch={false}>
-              {isLoggedIn ? 'Dashboard' : 'Staff Login'}
+              Staff Login
             </Link>
           </Button>
           <Button asChild className="rounded-full px-5 shadow-lg shadow-primary/20">
@@ -58,13 +57,6 @@ export function Header({ isLoggedIn }: { isLoggedIn: boolean }) {
               <ArrowRight className="h-4 w-4" />
             </a>
           </Button>
-          {isLoggedIn && (
-            <form action={logout}>
-              <Button type="submit" variant="ghost" size="icon" aria-label="Log out">
-                <LogOut className="h-4 w-4" />
-              </Button>
-            </form>
-          )}
         </div>
       </div>
     </header>

@@ -43,3 +43,18 @@ next-env.d.ts
 # firebase
 firebase-debug.log
 firestore-debug.log
+/dist/
+.vinext/
+.cloudflare/
+
+# local secrets for the Workers dev server
+.dev.vars*
+*.cpuprofile
+
+# end-to-end test output
+/test-results/
+/playwright-report/
+!.dev.vars.e2e
+
+# local Claude Code settings
+.claude/

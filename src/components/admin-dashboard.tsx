@@ -2,7 +2,6 @@
 'use client';
 
 import { useMemo, useState, type FC } from 'react';
-import Image from 'next/image';
 import {
   Table,
   TableBody,
@@ -19,9 +18,20 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
@@ -34,7 +44,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import type { IssueReport, IssueStatus, IssuePriority } from '@/lib/data';
-import { updateIssueStatus } from '@/lib/actions';
+import { deleteIssue, updateIssueStatus } from '@/lib/actions';
 import { ISSUE_CATEGORIES, ISSUE_PRIORITIES, ISSUE_STATUSES, ICONS } from '@/lib/constants';
 import { MoreHorizontal, MapPin } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -69,8 +79,17 @@ const PriorityBadge: FC<{ priority: IssuePriority }> = ({ priority }) => (
   <Badge className={`${priorityColors[priority]} text-white`}>{priority}</Badge>
 );
 
-export function AdminDashboard({ initialIssues }: { initialIssues: IssueReport[] }) {
+export function AdminDashboard({
+  initialIssues,
+  totalIssues,
+}: {
+  initialIssues: IssueReport[];
+  totalIssues: number;
+}) {
   const [issues, setIssues] = useState<IssueReport[]>(initialIssues);
+  const [issueToDelete, setIssueToDelete] = useState<IssueReport | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const olderReports = Math.max(0, totalIssues - initialIssues.length);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -87,13 +106,29 @@ export function AdminDashboard({ initialIssues }: { initialIssues: IssueReport[]
   
   const handleStatusUpdate = async (id: string, status: IssueStatus) => {
     const result = await updateIssueStatus(id, status);
-    if (result.success && result.issue) {
+    const updated = result.issue;
+    if (result.success && updated) {
       toast({ title: 'Success', description: result.message });
-      setIssues((prevIssues) =>
-        prevIssues.map((issue) => (issue.id === id ? result.issue : issue))
-      );
+      setIssues((prevIssues) => prevIssues.map((issue) => (issue.id === id ? updated : issue)));
     } else {
       toast({ title: 'Error', description: result.message, variant: 'destructive' });
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!issueToDelete || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      const result = await deleteIssue(issueToDelete.id);
+      if (result.success) {
+        toast({ title: 'Success', description: result.message });
+        setIssues((prevIssues) => prevIssues.filter((issue) => issue.id !== issueToDelete.id));
+      } else {
+        toast({ title: 'Error', description: result.message, variant: 'destructive' });
+      }
+    } finally {
+      setIsDeleting(false);
+      setIssueToDelete(null);
     }
   };
 
@@ -177,6 +212,7 @@ export function AdminDashboard({ initialIssues }: { initialIssues: IssueReport[]
             <CardTitle>Reported Issues</CardTitle>
             <CardDescription>
               Review reports, update workflow details, and correct map pins when needed.
+              {olderReports > 0 && ` Showing the newest ${initialIssues.length}; ${olderReports} older ones are not listed.`}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -203,7 +239,8 @@ export function AdminDashboard({ initialIssues }: { initialIssues: IssueReport[]
                     <TableCell>
                       {issue.photoUrl ? (
                         <a href={issue.photoUrl} target="_blank" rel="noopener noreferrer">
-                          <Image src={issue.photoUrl} alt="Issue photo" width={48} height={48} className="rounded-md object-cover" />
+                          {/* A private photo from this site's own address, loaded as the row scrolls into view. */}
+                          <img src={issue.photoUrl} alt="Issue photo" width={48} height={48} loading="lazy" decoding="async" className="h-12 w-12 rounded-md object-cover" />
                         </a>
                       ) : <div className="h-12 w-12 bg-muted rounded-md flex items-center justify-center text-muted-foreground">n/a</div>}
                     </TableCell>
@@ -239,6 +276,13 @@ export function AdminDashboard({ initialIssues }: { initialIssues: IssueReport[]
                             <DropdownMenuItem onSelect={() => handleStatusUpdate(issue.id, 'Resolved')}>
                               Resolve
                             </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-destructive focus:text-destructive"
+                              onSelect={() => setIssueToDelete(issue)}
+                            >
+                              Delete report
+                            </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
@@ -253,6 +297,33 @@ export function AdminDashboard({ initialIssues }: { initialIssues: IssueReport[]
                 No issues match the current filters.
               </div>
             )}
+            <AlertDialog
+              open={issueToDelete !== null}
+              onOpenChange={(open) => {
+                if (!open && !isDeleting) setIssueToDelete(null);
+              }}
+            >
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete this report?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    The report and its photo are removed for good. This cannot be undone.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={isDeleting}>Keep it</AlertDialogCancel>
+                  <AlertDialogAction
+                    disabled={isDeleting}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void handleDelete();
+                    }}
+                  >
+                    {isDeleting ? 'Deleting' : 'Delete report'}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </CardContent>
         </Card>
       </div>

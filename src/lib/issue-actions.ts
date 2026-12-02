@@ -1,24 +1,20 @@
-
 'use server';
 
+import { keepAlive, readEnv } from '@/lib/cf-env';
+import { GuardError, describeError, guardError } from '@/lib/errors';
+import { TURNSTILE_FIELD, requireHuman, subjectFor } from '@/lib/human-check';
+import {
+  MAX_PHOTO_BYTES,
+  acceptablePhotoType,
+  photoKeyFor,
+  removePhoto,
+  savePhoto,
+  type PhotoType,
+} from '@/lib/photos';
+import { isRateLimited } from '@/lib/rate-limit';
+import { getRequestContext } from '@/lib/request-context';
 import { issueSchema } from '@/lib/schemas';
-import { revalidatePath } from 'next/cache';
-import { getFirebaseAdmin } from '@/lib/server/firebase-admin';
-import type { IssueStatus, IssuePriority, IssueCategory } from './data';
-import { Timestamp } from 'firebase-admin/firestore';
-import { randomUUID } from 'crypto';
-
-const MAX_FILE_NAME_LENGTH = 80;
-
-/**
- * Storage object names come from user-controlled upload names, so strip path
- * separators and anything outside a conservative character set.
- */
-function sanitizeFileName(name: string) {
-  const baseName = name.split(/[\\/]/).pop() ?? '';
-  const cleaned = baseName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
-  return (cleaned || 'photo').slice(0, MAX_FILE_NAME_LENGTH);
-}
+import { dayPeriod, hasRoomFor, insertIssue, takeCount } from '@/lib/store';
 
 export type IssueFormState = {
   success: boolean;
@@ -26,98 +22,134 @@ export type IssueFormState = {
   errors?: Record<string, string[]>;
 };
 
-export async function submitIssue(prevState: IssueFormState, formData: FormData): Promise<IssueFormState> {
+/** Report attempts one visitor may make per minute, per Worker instance. */
+const DEFAULT_BURST_PER_MINUTE = 10;
+/** Reports one visitor may send per day, and all visitors together. */
+const REPORTS_PER_VISITOR_PER_DAY = 5;
+const REPORTS_PER_DAY = 200;
+
+const PHOTO_TOO_LARGE = 'Max file size is 5MB.';
+const PHOTO_NOT_SUPPORTED = 'Only .jpg, .jpeg, .png and .webp photos are supported.';
+
+function burstPerMinute(): number {
+  const configured = Number(readEnv('BURST_LIMIT_PER_MINUTE'));
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_BURST_PER_MINUTE;
+}
+
+/** The uploaded photo, if the form carried one. An empty file field counts as none. */
+function photoField(value: FormDataEntryValue | null): File | null {
+  return value instanceof File && value.size > 0 ? value : null;
+}
+
+async function receiveReport(formData: FormData): Promise<IssueFormState> {
   try {
-    const validatedFields = issueSchema.safeParse({
+    const context = await getRequestContext();
+    if (!context) throw guardError('unavailable');
+
+    // Limits are counted per visitor: one address, or the /64 of an IPv6 one.
+    if (isRateLimited(`report:${context.scope}`, burstPerMinute())) throw guardError('rate_limited');
+
+    const fields = issueSchema.safeParse({
       description: formData.get('description'),
       category: formData.get('category'),
       address: formData.get('address'),
       lat: formData.get('lat'),
       lng: formData.get('lng'),
-      photo: formData.get('photo'),
     });
+    const errors: Record<string, string[]> = fields.success ? {} : fields.error.flatten().fieldErrors;
 
-    if (!validatedFields.success) {
-      return {
-        success: false,
-        message: 'Validation failed. Please check your inputs.',
-        errors: validatedFields.error.flatten().fieldErrors,
-      };
-    }
-
-    const { db, bucket } = getFirebaseAdmin();
-    const { description, category, address, photo } = validatedFields.data;
-    
-    const lat = validatedFields.data.lat ? parseFloat(validatedFields.data.lat) : 0;
-    const lng = validatedFields.data.lng ? parseFloat(validatedFields.data.lng) : 0;
-
-    let photoUrl: string | null = null;
-    let uploadWarning: string | null = null;
-
-    if (photo && photo.size > 0) {
-      try {
-        const photoArrayBuffer = await photo.arrayBuffer();
-        const photoBytes = new Uint8Array(photoArrayBuffer);
-        const photoId = randomUUID();
-        const downloadToken = randomUUID();
-        const safeName = sanitizeFileName(photo.name);
-        const file = bucket.file(`issues/${photoId}-${safeName}`);
-
-        await file.save(photoBytes, {
-          contentType: photo.type,
-          metadata: {
-            metadata: {
-              firebaseStorageDownloadTokens: downloadToken,
-            },
-          },
-        });
-
-        photoUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(
-          file.name
-        )}?alt=media&token=${downloadToken}`;
-      } catch (uploadError: any) {
-        console.error('Failed to upload issue photo to Firebase Storage:', uploadError);
-
-        if (uploadError.code === 403 || (uploadError.message && uploadError.message.includes('permission'))) {
-          uploadWarning = 'Issue reported, but photo upload failed due to a permissions error. Please ensure the service account has the "Storage Admin" role in your Google Cloud project IAM settings.';
-        } else if (uploadError.code === 404 || (uploadError.message && uploadError.message.includes('does not exist'))) {
-          uploadWarning = 'Issue reported, but photo upload failed. The Firebase Storage bucket was not found. Please check the bucket name and service account permissions.';
-        } else {
-            uploadWarning = `Issue reported, but photo could not be uploaded. Error: ${uploadError.message || 'An unknown storage error occurred.'}`;
-        }
+    // The photo is judged by its own bytes, never by the name or type sent with it.
+    const photo = photoField(formData.get('photo'));
+    let photoBytes: Uint8Array | null = null;
+    let photoType: PhotoType | null = null;
+    if (photo) {
+      if (photo.size > MAX_PHOTO_BYTES) {
+        errors.photo = [PHOTO_TOO_LARGE];
+      } else {
+        photoBytes = new Uint8Array(await photo.arrayBuffer());
+        photoType = acceptablePhotoType(photoBytes);
+        if (!photoType) errors.photo = [PHOTO_NOT_SUPPORTED];
       }
     }
 
-    const newIssue = {
-      description,
-      category: category as IssueCategory,
-      location: { lat, lng },
-      address,
-      photoUrl,
-      status: 'Submitted' as IssueStatus,
-      priority: 'Medium' as IssuePriority, // Default priority
-      reason: 'Awaiting review', // Default reason
-      createdAt: Timestamp.now(),
-    };
+    if (!fields.success || Object.keys(errors).length > 0) {
+      return { success: false, message: 'Validation failed. Please check your inputs.', errors };
+    }
 
-    const issuesCollection = db.collection('issues');
-    await issuesCollection.add(newIssue);
+    await requireHuman(formData.get(TURNSTILE_FIELD), context.ip, 'report');
 
-    revalidatePath('/');
-    revalidatePath('/admin');
-    const successMessage = uploadWarning
-      ? `${uploadWarning} Our team will review your report shortly.`
-      : 'Issue reported successfully! Our team will review it shortly.';
+    const subject = await subjectFor(context.scope);
+    const today = dayPeriod();
+    if (!(await takeCount(today, 'report', subject, REPORTS_PER_VISITOR_PER_DAY))) {
+      throw guardError('daily_limit');
+    }
+    if (!(await takeCount(today, 'report-all', 'all', REPORTS_PER_DAY))) throw guardError('demo_full');
+    if (!(await hasRoomFor(photoBytes?.length ?? 0))) throw guardError('demo_full');
 
-    return { success: true, message: successMessage };
+    const id = crypto.randomUUID();
+    const { description, category, address, lat, lng } = fields.data;
+    // A map pin needs both numbers; with one missing the report has no pin.
+    const hasPin = lat !== null && lng !== null;
 
-  } catch (error) {
-    console.error('Error submitting issue:', error);
-    
-    const errorMessage = error instanceof Error ? error.message : 'An unexpected server error occurred. Please try again later.';
+    let photoKey: string | null = null;
+    let photoLost = false;
+    if (photoBytes && photoType) {
+      const key = photoKeyFor(id, photoType);
+      try {
+        await savePhoto(key, photoBytes, photoType);
+        photoKey = key;
+      } catch (error) {
+        // The report is worth more than its photo: it is still stored.
+        console.error('A report photo could not be stored:', describeError(error));
+        photoLost = true;
+      }
+    }
+
+    let stored: boolean;
+    try {
+      stored = await insertIssue({
+        id,
+        createdAt: Date.now(),
+        category,
+        description,
+        address,
+        lat: hasPin ? lat : 0,
+        lng: hasPin ? lng : 0,
+        photoKey,
+        photoType: photoKey ? photoType : null,
+        photoBytes: photoKey && photoBytes ? photoBytes.length : 0,
+      });
+    } catch (error) {
+      if (photoKey) await removePhoto(photoKey);
+      throw error;
+    }
+    if (!stored) {
+      if (photoKey) await removePhoto(photoKey);
+      throw guardError('demo_full');
+    }
+
     return {
-      success: false,
-      message: errorMessage,
+      success: true,
+      message: photoLost
+        ? 'Issue reported, but the photo could not be stored. Our team will review your report shortly.'
+        : 'Issue reported successfully! Our team will review it shortly.',
     };
+  } catch (error) {
+    if (error instanceof GuardError) return { success: false, message: error.message };
+    // Log the error's own text only. A report can hold a person's words and photo.
+    console.error('Error in action submitIssue:', describeError(error));
+    return { success: false, message: 'The report could not be sent. Please try again in a few minutes.' };
   }
+}
+
+/**
+ * Receives one report from the public form. Never throws, whatever a caller
+ * sends: the result always says what happened in plain words.
+ */
+export async function submitIssue(_previous: IssueFormState, formData: FormData): Promise<IssueFormState> {
+  const work = receiveReport(formData);
+  // A report that has started is finished even if the visitor closes the page
+  // meanwhile, so a stored photo is never left without its report.
+  keepAlive(work);
+  return work;
 }

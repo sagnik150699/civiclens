@@ -1,219 +1,124 @@
-export const SESSION_COOKIE_NAME = 'civiclens-session';
-export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 5; // 5 days
+import 'server-only';
 
-const DEV_ADMIN_USERNAME = 'admin';
-const DEV_ADMIN_PASSWORD = 'admin';
-const DEV_SESSION_SECRET = 'civiclens-development-session-secret';
+import { readEnv } from '@/lib/cf-env';
+import { guardError } from '@/lib/errors';
+import { getRequestContext } from '@/lib/request-context';
+import { dropSession, hasSession, saveSession } from '@/lib/store';
 
-export interface AdminSession {
-  user: string;
-  loggedIn: true;
-  issuedAt: number;
-}
+/**
+ * Staff sign-in.
+ *
+ * There is one staff account; its name and password are Worker secrets. A
+ * successful sign-in creates a random session token. The browser holds the
+ * token in a cookie scripts cannot read; the database holds only its hash, so
+ * signing out really ends the session and a copy of the database cannot be
+ * used to sign in.
+ */
+
+export const SESSION_COOKIE = '__Host-civiclens_session';
+export const SESSION_TTL_SECONDS = 12 * 60 * 60;
+
+/** Longer input than this is never a real name or password and is refused unread. */
+const MAX_CREDENTIAL_LENGTH = 256;
 
 const encoder = new TextEncoder();
 
-function base64UrlEncode(bytes: Uint8Array) {
-  let binary = '';
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
+async function sha256(text: string): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)));
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Compares two hashes of the same length without stopping at the first difference. */
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  let difference = left.length ^ right.length;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left[index] ^ (right[index] ?? 0);
   }
+  return difference === 0;
+}
+
+export type CredentialMatch = { nameMatches: boolean; passwordMatches: boolean };
+
+/**
+ * Whether the name and the password are the staff account's. Both are always
+ * hashed and compared, so the time this takes says nothing about how long the
+ * real values are, how much of a guess was right, or which of the two was wrong.
+ */
+export async function compareCredentials(username: unknown, password: unknown): Promise<CredentialMatch> {
+  const expectedName = readEnv('ADMIN_USERNAME')?.trim();
+  const expectedPassword = readEnv('ADMIN_PASSWORD');
+  if (!expectedName || !expectedPassword) {
+    console.error('The staff account is not set up on this Worker.');
+    throw guardError('unavailable');
+  }
+
+  // Anything that is not text, or is far too long, is compared as an empty guess.
+  const usable = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_CREDENTIAL_LENGTH;
+  const bothUsable = usable(username) && usable(password);
+  const name = usable(username) ? username.trim() : '';
+  const secret = usable(password) ? password : '';
+
+  const [givenName, wantedName, givenPassword, wantedPassword] = await Promise.all([
+    sha256(`name|${name}`),
+    sha256(`name|${expectedName}`),
+    sha256(`password|${secret}`),
+    sha256(`password|${expectedPassword}`),
+  ]);
+  const nameMatches = sameBytes(givenName, wantedName);
+  const passwordMatches = sameBytes(givenPassword, wantedPassword);
+  return { nameMatches: bothUsable && nameMatches, passwordMatches: bothUsable && passwordMatches };
+}
+
+/** True when the name and password are the staff account's. */
+export async function checkCredentials(username: unknown, password: unknown): Promise<boolean> {
+  const match = await compareCredentials(username, password);
+  return match.nameMatches && match.passwordMatches;
+}
+
+/** What the database stores for a session token. */
+export async function sessionHash(token: string): Promise<string> {
+  return toHex(await sha256(`session|${token}`));
+}
+
+function isTokenShaped(token: string | undefined): token is string {
+  return typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
+}
+
+function newToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function base64UrlDecode(value: string) {
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
+/** Starts a session and returns its token, to be put in the session cookie. */
+export async function startSession(now: number = Date.now()): Promise<string> {
+  const token = newToken();
+  await saveSession(await sessionHash(token), now + SESSION_TTL_SECONDS * 1000, now);
+  return token;
 }
 
-function constantTimeEqual(left: string, right: string) {
-  const leftBytes = encoder.encode(left);
-  const rightBytes = encoder.encode(right);
-  let mismatch = leftBytes.length ^ rightBytes.length;
-  const length = Math.max(leftBytes.length, rightBytes.length);
-  for (let index = 0; index < length; index += 1) {
-    mismatch |= (leftBytes[index] ?? 0) ^ (rightBytes[index] ?? 0);
-  }
-  return mismatch === 0;
+/** True when the token belongs to a session that has neither ended nor run out. */
+export async function isSessionValid(token: string | undefined, now: number = Date.now()): Promise<boolean> {
+  if (!isTokenShaped(token)) return false;
+  return hasSession(await sessionHash(token), now);
 }
 
-function getConfiguredAdminCredentials() {
-  const username = process.env.ADMIN_USERNAME?.trim();
-  const password = process.env.ADMIN_PASSWORD;
-
-  if (username && password) {
-    return {
-      configured: true,
-      username,
-      password,
-      usingDevelopmentFallback: false,
-    };
-  }
-
-  if (process.env.NODE_ENV !== 'production') {
-    return {
-      configured: true,
-      username: DEV_ADMIN_USERNAME,
-      password: DEV_ADMIN_PASSWORD,
-      usingDevelopmentFallback: true,
-    };
-  }
-
-  return {
-    configured: false,
-    username: '',
-    password: '',
-    usingDevelopmentFallback: false,
-  };
+export async function endSession(token: string | undefined): Promise<void> {
+  if (!isTokenShaped(token)) return;
+  await dropSession(await sessionHash(token));
 }
 
 /**
- * Resolves the secret used to sign session cookies.
- *
- * Prefer a dedicated SESSION_SECRET. When it is not set, fall back to the admin
- * credentials so existing deployments keep working; rotating the password then
- * also invalidates every existing session. Outside production a fixed
- * development secret is used so local sign-in works without configuration.
+ * True when the current request comes from signed-in staff. Every staff action
+ * and the dashboard itself call this: a server action is a public address, so
+ * none of them relies on the page having been protected.
  */
-function getSessionSecret(): string | null {
-  const explicit = process.env.SESSION_SECRET?.trim();
-  if (explicit) {
-    return explicit;
-  }
-
-  const credentials = getConfiguredAdminCredentials();
-  if (credentials.configured && !credentials.usingDevelopmentFallback) {
-    return `${credentials.username}:${credentials.password}`;
-  }
-
-  if (process.env.NODE_ENV !== 'production') {
-    return DEV_SESSION_SECRET;
-  }
-
-  return null;
-}
-
-async function importSigningKey(secret: string) {
-  return crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-}
-
-async function signPayload(payload: string, secret: string) {
-  const key = await importSigningKey(secret);
-  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));
-  return base64UrlEncode(new Uint8Array(signature));
-}
-
-function isAdminSession(value: unknown): value is AdminSession {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-  const candidate = value as Partial<AdminSession>;
-  return (
-    candidate.loggedIn === true &&
-    typeof candidate.user === 'string' &&
-    typeof candidate.issuedAt === 'number' &&
-    Number.isFinite(candidate.issuedAt)
-  );
-}
-
-/**
- * Serializes a session into a signed cookie value: `<base64url(payload)>.<base64url(hmac)>`.
- */
-export async function createSessionToken(session: AdminSession): Promise<string> {
-  const secret = getSessionSecret();
-  if (!secret) {
-    throw new Error('Session signing is not configured. Set SESSION_SECRET or the admin credentials.');
-  }
-
-  const payload = base64UrlEncode(encoder.encode(JSON.stringify(session)));
-  const signature = await signPayload(payload, secret);
-  return `${payload}.${signature}`;
-}
-
-/**
- * Verifies a signed session cookie. Returns null for missing, malformed,
- * tampered, or expired tokens. Works in both the Node.js and Edge runtimes.
- */
-export async function parseAdminSession(rawValue?: string | null): Promise<AdminSession | null> {
-  if (!rawValue) {
-    return null;
-  }
-
-  const secret = getSessionSecret();
-  if (!secret) {
-    return null;
-  }
-
-  const separatorIndex = rawValue.lastIndexOf('.');
-  if (separatorIndex <= 0) {
-    return null;
-  }
-
-  const payload = rawValue.slice(0, separatorIndex);
-  const providedSignature = rawValue.slice(separatorIndex + 1);
-
-  try {
-    const expectedSignature = await signPayload(payload, secret);
-    if (!constantTimeEqual(providedSignature, expectedSignature)) {
-      return null;
-    }
-
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(base64UrlDecode(payload)));
-    if (!isAdminSession(parsed)) {
-      return null;
-    }
-
-    const ageSeconds = (Date.now() - parsed.issuedAt) / 1000;
-    if (ageSeconds < 0 || ageSeconds > SESSION_MAX_AGE_SECONDS) {
-      return null;
-    }
-
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function validateAdminCredentials(username: string, password: string) {
-  const credentials = getConfiguredAdminCredentials();
-
-  if (!credentials.configured) {
-    return {
-      success: false as const,
-      message:
-        'Admin login is not configured. Set ADMIN_USERNAME and ADMIN_PASSWORD in your environment before signing in.',
-    };
-  }
-
-  const usernameMatches = constantTimeEqual(username, credentials.username);
-  const passwordMatches = constantTimeEqual(password, credentials.password);
-
-  if (usernameMatches && passwordMatches) {
-    return {
-      success: true as const,
-      session: {
-        user: credentials.username,
-        loggedIn: true as const,
-        issuedAt: Date.now(),
-      },
-      usedDevelopmentFallback: credentials.usingDevelopmentFallback,
-    };
-  }
-
-  return {
-    success: false as const,
-    message: 'Invalid username or password.',
-  };
+export async function isStaffRequest(): Promise<boolean> {
+  const context = await getRequestContext();
+  if (!context) return false;
+  return isSessionValid(context.getCookie(SESSION_COOKIE));
 }

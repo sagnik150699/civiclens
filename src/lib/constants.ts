@@ -1,10 +1,13 @@
 import type { ComponentType } from 'react';
 import { Lightbulb, SprayCan, Trash2, type LucideProps, MapPin, X, Car, TreeDeciduous, Footprints, Signpost, Droplets } from 'lucide-react';
 import { PotholeIcon } from '@/components/icons/pothole-icon';
+import type { IssueCategory } from '@/lib/issue-values';
+
+export { ISSUE_PRIORITIES, ISSUE_STATUSES } from '@/lib/issue-values';
 
 type IconComponent = ComponentType<LucideProps>;
-//hi
-export const ISSUE_CATEGORIES: { value: string; label: string; icon: IconComponent }[] = [
+
+export const ISSUE_CATEGORIES: { value: IssueCategory; label: string; icon: IconComponent }[] = [
   { value: 'pothole', label: 'Pothole', icon: PotholeIcon },
   { value: 'streetlight_out', label: 'Streetlight Out', icon: Lightbulb },
   { value: 'trash_overflow', label: 'Trash Overflow', icon: Trash2 },
@@ -15,9 +18,6 @@ export const ISSUE_CATEGORIES: { value: string; label: string; icon: IconCompone
   { value: 'damaged_sign', label: 'Damaged Sign', icon: Signpost },
   { value: 'water_leak', label: 'Water Leak', icon: Droplets },
 ];
-
-export const ISSUE_STATUSES = ["Submitted", "Acknowledged", "In Progress", "Resolved"] as const;
-export const ISSUE_PRIORITIES = ["Low", "Medium", "High"] as const;
 
 export const ICONS = {
     pothole: PotholeIcon,

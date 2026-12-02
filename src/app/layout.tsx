@@ -4,8 +4,7 @@ import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
 import { cn } from '@/lib/utils';
 import { Header } from '@/components/header';
-import { cookies } from 'next/headers';
-import { parseAdminSession, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { agentMetaTags } from '@/lib/agent-search';
 import { siteConfig } from '@/lib/site';
 
 const ptSans = PT_Sans({
@@ -26,7 +25,7 @@ export const metadata: Metadata = {
   keywords: siteConfig.keywords,
   authors: [{ name: siteConfig.creator, url: siteConfig.creatorUrl }],
   creator: siteConfig.creator,
-  publisher: siteConfig.publisher,
+  publisher: siteConfig.creator,
   alternates: {
     canonical: '/',
   },
@@ -70,25 +69,25 @@ export const metadata: Metadata = {
     },
   },
   category: 'government',
+  // Tells AI agents where the site's own search endpoint is.
+  other: agentMetaTags,
 };
 
 export const viewport: Viewport = {
   themeColor: '#3498db',
 };
 
-export default async function RootLayout({
+// The page shell is the same for every visitor, signed in or not, so the
+// public pages can be built once and served as static files.
+export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME);
-  const isLoggedIn = parseAdminSession(sessionCookie?.value) !== null;
-
   return (
     <html lang="en">
       <body className={cn(ptSans.variable, 'font-body antialiased')}>
-        <Header isLoggedIn={isLoggedIn} />
+        <Header />
         {children}
         <Toaster />
       </body>

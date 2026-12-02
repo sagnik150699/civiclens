@@ -1,0 +1,4 @@
+# Used only by the end-to-end tests (vite dev --mode e2e). Nothing here is
+# secret: having this file keeps the real values in .dev.vars out of the test
+# run, so the tests never use a real sign-in or a real bot check.
+E2E_RUN=1

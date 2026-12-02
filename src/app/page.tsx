@@ -20,6 +20,8 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '@/components/ui/accordion';
+import { faqItems } from '@/lib/discovery';
+import { jsonLd } from '@/lib/json-ld';
 import { siteConfig } from '@/lib/site';
 
 export const metadata: Metadata = {
@@ -32,33 +34,7 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-  const faqs = [
-    {
-      question: 'Who is CivicLens for?',
-      answer:
-        'CivicLens is built for municipalities, campuses, and managed communities that need a branded civic issue reporting portal paired with a staff-facing operations dashboard.',
-    },
-    {
-      question: 'What does the resident reporting workflow include?',
-      answer:
-        'Residents can choose an issue category, add a description, place an exact map pin, include an address, and upload a photo so staff receive clearer context from the start.',
-    },
-    {
-      question: 'How is CivicLens delivered to buyers?',
-      answer:
-        'Buyers can license CivicLens as a white-label deployment with their branding, domain, and rollout requirements. Deployment, hosting expectations, and implementation planning are handled as part of the commercial conversation.',
-    },
-    {
-      question: 'Can organizations license CivicLens or buy it outright?',
-      answer:
-        'Yes. CivicLens is proprietary software owned by Sagnik Bhattacharya and is available only through a written commercial license or a separate outright acquisition agreement.',
-    },
-    {
-      question: 'What happens after requesting pricing?',
-      answer:
-        'The next step is a conversation about organization size, deployment model, branding needs, implementation scope, and whether licensing or outright acquisition is the right fit.',
-    },
-  ];
+  const faqs = faqItems;
 
   const heroPillars = [
     {
@@ -152,10 +128,10 @@ export default function Home() {
       url: siteConfig.creatorUrl,
     },
     publisher: {
-      '@id': `${siteConfig.url}#organization`,
+      '@id': `${siteConfig.url}#owner`,
     },
     provider: {
-      '@id': `${siteConfig.url}#organization`,
+      '@id': `${siteConfig.url}#owner`,
     },
     featureList: [
       'Branded resident issue reporting portal',
@@ -171,23 +147,16 @@ export default function Home() {
     },
   };
 
-  const organizationData = {
+  const ownerData = {
     '@context': 'https://schema.org',
-    '@type': 'Organization',
-    '@id': `${siteConfig.url}#organization`,
-    name: siteConfig.publisher,
-    url: siteConfig.publisherUrl,
-    founder: {
-      '@type': 'Person',
-      name: siteConfig.creator,
-      url: siteConfig.creatorUrl,
-    },
-    email: siteConfig.contactEmail,
+    '@type': 'Person',
+    '@id': `${siteConfig.url}#owner`,
+    name: siteConfig.creator,
+    url: siteConfig.creatorUrl,
     contactPoint: [
       {
         '@type': 'ContactPoint',
         contactType: 'sales',
-        email: siteConfig.contactEmail,
         url: siteConfig.contactUrl,
         availableLanguage: ['English'],
       },
@@ -212,15 +181,15 @@ export default function Home() {
       <main className="flex-1">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareApplicationData) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(softwareApplicationData) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationData) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(ownerData) }}
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqData) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(faqData) }}
         />
 
         <section className="relative overflow-hidden border-b border-white/70 py-14 md:py-20 lg:py-24">

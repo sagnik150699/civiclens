@@ -1,112 +1,62 @@
 <p align="center">
   <img src="https://raw.githubusercontent.com/sagnik150699/sagnik150699/main/assets/sagnik-bhattacharya.png" alt="Sagnik Bhattacharya" width="180" height="180">
 </p>
+
 Website: [sagnikbhattacharya.com](https://sagnikbhattacharya.com)
 
-# CivicLens: Proprietary White-Label Civic Issue Reporting Software
+# CivicLens - White-Label Civic Issue Reporting Software
 
-CivicLens is proprietary software owned by Sagnik Bhattacharya. It is not open source and it is not available for public deployment, redistribution, resale, or commercial use without a separate written agreement.
+CivicLens is civic issue reporting software (often called 311 software) for municipalities, campuses and managed communities: a branded portal where residents report problems, and a dashboard where staff handle them.
 
-Organizations can work with CivicLens in only two ways:
-
-*   **Commercial license** for a branded rollout.
-*   **Outright acquisition** of the product under a separate written agreement.
-
-Repository access is provided for evaluation, due diligence, and approved contribution workflows only, as described in the [LICENSE](LICENSE).
-
-CivicLens is a modern full-stack platform for municipalities, campuses, and managed communities that need a branded civic issue reporting experience. Residents can submit reports with photos and map-based location data, while staff teams triage, prioritize, and resolve issues through an administrative dashboard.
-
-This project was built with Firebase Studio.
-
-## Commercial Model
-
-*   **Ownership**: CivicLens and its source code remain the intellectual property of Sagnik Bhattacharya unless transferred under a separate outright acquisition agreement.
-*   **Licensing**: Commercial use requires a written license agreement covering rollout scope, branding, hosting, implementation, and support expectations.
-*   **Acquisition**: Buyers who want full ownership can discuss an outright purchase separately.
-*   **Evaluation-only access**: If you do not have a signed commercial agreement, you may review the code for evaluation purposes only and may not deploy it publicly.
+**Live demo:** [civiclens.codingliquids.com](https://civiclens.codingliquids.com)
 
 ## Features
 
-*   **White-label resident reporting**: A branded intake flow for issue category, description, address, exact map location, and photo evidence.
-*   **Geolocation and map workflow**: Automatically detects user location and supports precise location capture.
-*   **Secure image uploads**: Stores photo evidence for clearer staff triage.
-*   **Staff operations dashboard**: A password-protected interface for reviewing, prioritizing, and updating reported issues.
-*   **Interactive issue mapping**: Visualizes reports on a map so teams can spot problem areas quickly.
-*   **Workflow management**: Staff can update categories, priorities, statuses, and notes as work progresses.
-*   **Commercial rollout readiness**: Built to support branded deployments under license or as part of an outright acquisition.
+- **Resident reporting**: category, description, address, an exact map pin and an optional photo.
+- **Location**: pin the spot by hand or from the device's location, on OpenStreetMap.
+- **Staff dashboard**: every report in one queue and on a map, behind a staff sign-in.
+- **Workflow**: status, priority, internal notes, corrections to the address or pin, and deletion.
+- **Private photos**: report photos are shown to signed-in staff only.
+- **Search for Agents**: AI agents can search the site's own text at `/agent-search?q=...`.
 
-## Tech Stack
+## Tech stack
 
-*   **Framework**: [Next.js](https://nextjs.org/) (with App Router)
-*   **UI**: [React](https://react.dev/), [TypeScript](https://www.typescriptlang.org/), [Tailwind CSS](https://tailwindcss.com/)
-*   **Components**: [shadcn/ui](https://ui.shadcn.com/) & [Lucide React](https://lucide.dev/guide/packages/lucide-react) for icons.
-*   **Backend & Database**: [Firebase](https://firebase.google.com/) (Firestore, Firebase Storage)
+- **App:** React 19 with the Next.js App Router API, built by [vinext](https://vinext.dev) on Vite; Tailwind CSS, shadcn/ui and Leaflet.
+- **Hosting and data:** Cloudflare Workers, with D1 for the reports and R2 for the photos.
 
----
+## Run it locally
 
-## Getting Started
-
-### Prerequisites
-
-*   Node.js (v18 or later)
-*   A Firebase project.
-
-### Environment Variables
-
-The setup instructions below are intended for licensed customers, acquisition due diligence, or other authorized evaluation environments.
-
-This project uses environment variables to connect to Firebase. You will need to get your Firebase project's configuration keys and add them to the project.
-
-For Firebase Admin access, provide one of the following:
-
-* `FIREBASE_SERVICE_ACCOUNT`: A JSON string of your Firebase service-account credentials. This should include the `project_id`, `client_email`, and `private_key` fields exactly as exported from the Google Cloud Console.
-* or set `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, and optionally `FIREBASE_PROJECT_ID` individually. The private key should preserve newline characters (use `"\n"` in `.env` files).
-* or, when deploying on Firebase App Hosting, rely on Google Application Default Credentials and set `FIREBASE_PROJECT_ID` plus `FIREBASE_STORAGE_BUCKET`.
-
-Regardless of which option you choose, ensure `FIREBASE_PRIVATE_KEY` (directly or within the JSON) is populated with your actual private key value, not a placeholder.
-
-For file uploads you must also configure a Firebase Storage bucket. Set `FIREBASE_STORAGE_BUCKET` (preferred for server-side configuration) or `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` (shared client/server) to the bucket name. If neither variable is provided, the app will fall back to the bucket defined in `src/lib/firebase-client.ts` (default `civiclens-bexm4.firebasestorage.app`) or, if unavailable, to `${projectId}.firebasestorage.app`.
-
-For admin access in production, set:
-
-* `ADMIN_USERNAME`
-* `ADMIN_PASSWORD`
-* `SESSION_SECRET` (recommended): a long random string used to sign the admin session cookie. If it is not set, the cookie is signed with a key derived from the admin credentials, so changing the password also signs everyone out.
-
-For SEO and canonical URLs, set:
-
-* `SITE_URL`
-* `NEXT_PUBLIC_SITE_URL`
-
-For buyer-facing contact CTAs, optionally set:
-
-* `CONTACT_URL`
-* `NEXT_PUBLIC_CONTACT_URL`
-
-### Running the Application
-
-Once your environment is configured, you can run the application locally:
+Needs Node.js 22 or later.
 
 ```bash
-npm run dev
+npm install
+npm run dev        # http://localhost:9002
 ```
 
-This will start the development server, typically on `http://localhost:9002`.
+The staff sign-in needs private settings that are not part of this repository.
 
-For Firebase App Hosting with GitHub rollouts, see [`docs/firebase-app-hosting.md`](docs/firebase-app-hosting.md) and copy the values from [`.env.example`](.env.example).
+## Tests
 
----
+```bash
+npm test           # unit tests
+npm run test:e2e   # end-to-end tests in a real browser, against a local copy with an empty database
+npm run typecheck
+```
 
-## Licensing and Acquisition
+## Deploy
 
-For commercial licensing, rollout discussions, or an outright acquisition inquiry, contact:
+```bash
+npm run deploy     # builds and deploys the Worker to Cloudflare
+```
 
-*   **Sagnik Bhattacharya**
-*   **Web**: [sagnikbhattacharya.com/contact](https://sagnikbhattacharya.com/contact)
+## License
 
-## Built By
+This is proprietary software, owned by Sagnik Bhattacharya. The code is public so it can be read and evaluated, but it may not be copied, reused, modified or deployed without written permission. See [LICENSE](LICENSE).
 
-Sagnik Bhattacharya
-*   **YouTube**: [youtube.com/@sagnikteaches](https://www.youtube.com/@sagnikteaches)
-*   **Udemy**: [udemy.com/user/sagnik-bhattacharya-5/](https://www.udemy.com/user/sagnik-bhattacharya-5/)
-*   **LinkedIn**: [linkedin.com/in/sagnik-bhattacharya-916b9463/](https://www.linkedin.com/in/sagnik-bhattacharya-916b9463/)
+Organizations can use CivicLens in two ways: a commercial license for a branded rollout, or an outright acquisition of the product. Both are by written agreement: [get in touch](https://sagnikbhattacharya.com/contact).
+
+## Built by
+
+**Sagnik Bhattacharya**: [sagnikbhattacharya.com](https://sagnikbhattacharya.com)
+
+Courses, tutorials, consulting and contact are all on the website. Also on [LinkedIn](https://linkedin.com/in/sagnik-bhattacharya-916b9463/), [Udemy](https://www.udemy.com/user/sagnik-bhattacharya-5/) and [YouTube](https://www.youtube.com/@sagnikteaches).
