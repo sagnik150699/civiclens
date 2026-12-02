@@ -33,15 +33,22 @@ export interface ObjectBucket {
   delete(key: string): Promise<void>;
 }
 
-/** True only in the deployed Worker build. Local dev and tests are not production. */
-export const isProduction = process.env.NODE_ENV === 'production';
-
 /** Reads a text variable or secret bound to the Worker (falls back to process.env locally). */
 export function readEnv(name: string): string | undefined {
   const bound = (env as unknown as Record<string, unknown>)[name];
   if (typeof bound === 'string' && bound.length > 0) return bound;
   const fromProcess = typeof process !== 'undefined' ? process.env?.[name] : undefined;
   return fromProcess && fromProcess.length > 0 ? fromProcess : undefined;
+}
+
+/**
+ * True in the deployed Worker. Either sign is enough: the code was built for
+ * production, or the Worker was deployed in production mode. Local dev and
+ * tests show neither. Asked on every call, so a build that was made or
+ * deployed the wrong way still keeps the production rules.
+ */
+export function isProduction(): boolean {
+  return process.env.NODE_ENV === 'production' || readEnv('DEPLOY_MODE') === 'production';
 }
 
 /**

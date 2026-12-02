@@ -36,7 +36,7 @@ function toHex(bytes: ArrayBuffer): string {
  */
 export function humanCheckEnforced(): boolean {
   const configured = Boolean(readEnv('TURNSTILE_SECRET_KEY'));
-  if (!configured && isProduction) {
+  if (!configured && isProduction()) {
     console.error('The bot-check secret is missing on this Worker.');
     throw guardError('unavailable');
   }
@@ -50,7 +50,7 @@ export function humanCheckEnforced(): boolean {
  */
 export async function subjectFor(ip: string): Promise<string> {
   const salt = readEnv('VISITOR_HASH_SECRET');
-  if (!salt && isProduction) {
+  if (!salt && isProduction()) {
     console.error('The visitor hashing secret is missing on this Worker.');
     throw guardError('unavailable');
   }

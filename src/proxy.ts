@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 
 import { AGENT_SEARCH_PATH, AGENT_SEARCH_STANDARD_PATH, handleAgentSearch } from '@/lib/agent-search';
 import { SESSION_COOKIE, isSessionValid } from '@/lib/auth';
+import { cleanUpWhenDue } from '@/lib/store';
 
 /** HTML pages that have a Markdown twin, served when an agent asks for text/markdown. */
 const MARKDOWN_TWINS: Record<string, string> = {
@@ -31,6 +32,10 @@ export async function proxy(request: NextRequest) {
     // Route handlers cannot export the HTTP QUERY method, so it is answered here.
     return request.method === 'QUERY' ? handleAgentSearch(request) : NextResponse.next();
   }
+
+  // Old counts and ended sessions are deleted on time whoever is visiting,
+  // not only when the next report or sign-in happens to arrive.
+  if (isPageView) cleanUpWhenDue();
 
   const markdownPath = MARKDOWN_TWINS[pathname];
   if (markdownPath && isPageView && wantsMarkdown(request)) {

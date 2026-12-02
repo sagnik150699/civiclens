@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { readEnv } from '@/lib/cf-env';
+import { isProduction, readEnv } from '@/lib/cf-env';
 import { guardError } from '@/lib/errors';
 import { getRequestContext } from '@/lib/request-context';
 import { dropSession, hasSession, saveSession } from '@/lib/store';
@@ -12,7 +12,8 @@ import { dropSession, hasSession, saveSession } from '@/lib/store';
  * successful sign-in creates a random session token. The browser holds the
  * token in a cookie scripts cannot read; the database holds only its hash, so
  * signing out really ends the session and a copy of the database cannot be
- * used to sign in.
+ * used to sign in. The hash also covers the name and password the session was
+ * made with, so changing either of them ends every session at once.
  */
 
 export const SESSION_COOKIE = '__Host-civiclens_session';
@@ -20,6 +21,21 @@ export const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
 /** Longer input than this is never a real name or password and is refused unread. */
 const MAX_CREDENTIAL_LENGTH = 256;
+
+/**
+ * The made-up password of the browser-test mode (cloudflare.config.ts). It is
+ * public, so the deployed Worker never accepts it as the staff password.
+ */
+export const TEST_MODE_PASSWORD = 'e2e-not-a-real-password';
+
+/** The staff account as configured, or null when this Worker has none it may use. */
+function staffAccount(): { name: string; password: string } | null {
+  const name = readEnv('ADMIN_USERNAME')?.trim();
+  const password = readEnv('ADMIN_PASSWORD');
+  if (!name || !password) return null;
+  if (password === TEST_MODE_PASSWORD && isProduction()) return null;
+  return { name, password };
+}
 
 const encoder = new TextEncoder();
 
@@ -48,12 +64,12 @@ export type CredentialMatch = { nameMatches: boolean; passwordMatches: boolean }
  * real values are, how much of a guess was right, or which of the two was wrong.
  */
 export async function compareCredentials(username: unknown, password: unknown): Promise<CredentialMatch> {
-  const expectedName = readEnv('ADMIN_USERNAME')?.trim();
-  const expectedPassword = readEnv('ADMIN_PASSWORD');
-  if (!expectedName || !expectedPassword) {
+  const account = staffAccount();
+  if (!account) {
     console.error('The staff account is not set up on this Worker.');
     throw guardError('unavailable');
   }
+  const { name: expectedName, password: expectedPassword } = account;
 
   // Anything that is not text, or is far too long, is compared as an empty guess.
   const usable = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_CREDENTIAL_LENGTH;
@@ -78,9 +94,16 @@ export async function checkCredentials(username: unknown, password: unknown): Pr
   return match.nameMatches && match.passwordMatches;
 }
 
-/** What the database stores for a session token. */
-export async function sessionHash(token: string): Promise<string> {
-  return toHex(await sha256(`session|${token}`));
+/**
+ * What the database stores for a session token, or null when there is no staff
+ * account. The current name and password are part of it: a session made
+ * before either was changed no longer matches anything.
+ */
+export async function sessionHash(token: string): Promise<string | null> {
+  const account = staffAccount();
+  if (!account) return null;
+  const madeWith = toHex(await sha256(`account|${account.name}|${account.password}`));
+  return toHex(await sha256(`session|${token}|${madeWith}`));
 }
 
 function isTokenShaped(token: string | undefined): token is string {
@@ -97,19 +120,26 @@ function newToken(): string {
 /** Starts a session and returns its token, to be put in the session cookie. */
 export async function startSession(now: number = Date.now()): Promise<string> {
   const token = newToken();
-  await saveSession(await sessionHash(token), now + SESSION_TTL_SECONDS * 1000, now);
+  const hash = await sessionHash(token);
+  if (!hash) throw guardError('unavailable');
+  await saveSession(hash, now + SESSION_TTL_SECONDS * 1000, now);
   return token;
 }
 
-/** True when the token belongs to a session that has neither ended nor run out. */
+/**
+ * True when the token belongs to a session that has neither ended nor run out,
+ * and was made with the staff name and password of today.
+ */
 export async function isSessionValid(token: string | undefined, now: number = Date.now()): Promise<boolean> {
   if (!isTokenShaped(token)) return false;
-  return hasSession(await sessionHash(token), now);
+  const hash = await sessionHash(token);
+  return hash !== null && hasSession(hash, now);
 }
 
 export async function endSession(token: string | undefined): Promise<void> {
   if (!isTokenShaped(token)) return;
-  await dropSession(await sessionHash(token));
+  const hash = await sessionHash(token);
+  if (hash) await dropSession(hash);
 }
 
 /**

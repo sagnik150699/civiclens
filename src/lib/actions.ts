@@ -20,6 +20,7 @@ import { isRateLimited } from '@/lib/rate-limit';
 import { getRequestContext } from '@/lib/request-context';
 import { issueDetailsSchema, issueIdSchema, statusUpdateSchema } from '@/lib/schemas';
 import {
+  findIssuePhoto,
   giveBack,
   hourPeriod,
   quarterHourPeriod,
@@ -109,9 +110,17 @@ export async function deleteIssue(id: string): Promise<StaffResult> {
     const validated = issueIdSchema.safeParse(id);
     if (!validated.success) return { success: false, message: 'Invalid data provided.' };
 
+    // The photo goes first. If it cannot be deleted the report stays, so
+    // trying again finishes the job and no photo is left without its report.
+    const photo = await findIssuePhoto(validated.data);
+    if (photo && !(await removePhoto(photo.key))) {
+      return { success: false, message: 'The report could not be deleted. Please try again.' };
+    }
+
     const removed = await removeIssue(validated.data);
     if (!removed) return { success: false, message: NOT_FOUND_MESSAGE };
-    if (removed.photoKey) await removePhoto(removed.photoKey);
+    // A key the first step did not see is removed as well.
+    if (removed.photoKey && removed.photoKey !== photo?.key) await removePhoto(removed.photoKey);
     return { success: true, message: 'Report deleted.' };
   });
 }

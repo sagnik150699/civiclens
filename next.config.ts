@@ -33,7 +33,11 @@ const contentSecurityPolicy = [
 
 // The same policy the photo route sets on its own answers (a test keeps the
 // two equal).
-const photoContentSecurityPolicy = "default-src 'none'; sandbox";
+const photoContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'; sandbox";
+
+// Pages that have a Markdown twin at the same address, chosen by the Accept
+// header (see src/proxy.ts).
+const negotiatedPages = ['/', '/privacy'];
 
 const nextConfig: NextConfig = {
   experimental: {
@@ -87,6 +91,13 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // Both versions of a negotiated page say that the answer depends on the
+      // Accept header, so a cache never hands one out for the other. Vary
+      // values add up; they do not replace what a page sets for itself.
+      ...negotiatedPages.map((source) => ({
+        source,
+        headers: [{ key: 'Vary', value: 'Accept' }],
+      })),
     ];
   },
 };

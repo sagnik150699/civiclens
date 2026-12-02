@@ -279,6 +279,18 @@ describe('signing out', () => {
     expect(await site.staff.updateIssueStatus(id, 'Resolved')).toEqual(SIGNED_OUT)
   })
 
+  it('happens to everyone at once when the staff password is changed', async () => {
+    const site = await loadSite()
+    await signIn(site)
+    const id = await storeReport(site)
+    expect((await site.staff.updateIssueStatus(id, 'Acknowledged')).success).toBe(true)
+
+    site.env.ADMIN_PASSWORD = 'another long test passphrase 7310'
+    expect(await site.staff.updateIssueStatus(id, 'Resolved')).toEqual(SIGNED_OUT)
+    expect(await site.staff.deleteIssue(id)).toEqual(SIGNED_OUT)
+    expect(statusOf(site, id)).toBe('Acknowledged')
+  })
+
   it('goes to the sign-in page even without a session or a database', async () => {
     const site = await loadSite()
     await expect(site.staff.logout()).rejects.toMatchObject(toSignIn)
@@ -415,9 +427,28 @@ describe('staff actions with a session', () => {
     expect([...site.photos.objects.keys()]).toEqual([`issues/${kept}.jpg`])
   })
 
-  it('still deletes the report when the photo storage is away', async () => {
+  it('keeps the report when its photo cannot be deleted, so trying again finishes the job', async () => {
     const site = await loadSite()
     const id = await storeReport(site, true)
+    await signIn(site)
+    site.outage.bucket = true
+
+    expect(await site.staff.deleteIssue(id)).toEqual({
+      success: false,
+      message: 'The report could not be deleted. Please try again.',
+    })
+    expect(statusOf(site, id)).toBe('Submitted')
+    expect(site.photos.objects.size).toBe(1)
+
+    site.outage.bucket = false
+    expect(await site.staff.deleteIssue(id)).toEqual({ success: true, message: 'Report deleted.' })
+    expect(statusOf(site, id)).toBeUndefined()
+    expect(site.photos.objects.size).toBe(0)
+  })
+
+  it('deletes a report without a photo even while the photo storage is away', async () => {
+    const site = await loadSite()
+    const id = await storeReport(site)
     await signIn(site)
     site.outage.bucket = true
 

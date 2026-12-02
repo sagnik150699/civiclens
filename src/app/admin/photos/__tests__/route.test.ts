@@ -79,7 +79,7 @@ describe('a report photo', () => {
       'content-disposition': 'inline',
       'cache-control': 'private, no-store',
       'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'none'; sandbox",
+      'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
       'cross-origin-resource-policy': 'same-origin',
       'x-robots-tag': 'noindex',
     })
@@ -99,7 +99,7 @@ describe('a report photo', () => {
       )
 
     expect(policies).toHaveLength(2)
-    expect(policies.at(-1)).toEqual({ source: '/admin/photos/:id', value: "default-src 'none'; sandbox" })
+    expect(policies.at(-1)).toEqual({ source: '/admin/photos/:id', value: "default-src 'none'; frame-ancestors 'none'; sandbox" })
   })
 
   it('is "not found" for staff when the report has no photo or the id is not one', async () => {

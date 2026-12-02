@@ -14,7 +14,7 @@ import {
 import { isRateLimited } from '@/lib/rate-limit';
 import { getRequestContext } from '@/lib/request-context';
 import { issueSchema } from '@/lib/schemas';
-import { dayPeriod, hasRoomFor, insertIssue, takeCount } from '@/lib/store';
+import { dayPeriod, giveBack, hasRoomFor, insertIssue, takeCount } from '@/lib/store';
 
 export type IssueFormState = {
   success: boolean;
@@ -83,8 +83,14 @@ async function receiveReport(formData: FormData): Promise<IssueFormState> {
     if (!(await takeCount(today, 'report', subject, REPORTS_PER_VISITOR_PER_DAY))) {
       throw guardError('daily_limit');
     }
-    if (!(await takeCount(today, 'report-all', 'all', REPORTS_PER_DAY))) throw guardError('demo_full');
-    if (!(await hasRoomFor(photoBytes?.length ?? 0))) throw guardError('demo_full');
+    // A report turned away because the demo is full was not the visitor's
+    // doing: it does not use up one of their own reports for the day.
+    const demoFull = async () => {
+      await giveBack(today, 'report', subject);
+      return guardError('demo_full');
+    };
+    if (!(await takeCount(today, 'report-all', 'all', REPORTS_PER_DAY))) throw await demoFull();
+    if (!(await hasRoomFor(photoBytes?.length ?? 0))) throw await demoFull();
 
     const id = crypto.randomUUID();
     const { description, category, address, lat, lng } = fields.data;
@@ -125,7 +131,7 @@ async function receiveReport(formData: FormData): Promise<IssueFormState> {
     }
     if (!stored) {
       if (photoKey) await removePhoto(photoKey);
-      throw guardError('demo_full');
+      throw await demoFull();
     }
 
     return {

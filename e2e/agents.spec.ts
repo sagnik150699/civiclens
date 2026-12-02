@@ -88,6 +88,8 @@ test.describe('Markdown for agents', () => {
   test('a browser asking for HTML still gets HTML', async ({ request }) => {
     const response = await request.get('/privacy', { headers: { accept: 'text/html' } });
     expect(response.headers()['content-type']).toContain('text/html');
+    // Both versions say the answer depends on what was asked for, so a cache keeps them apart.
+    expect(response.headers().vary).toContain('Accept');
   });
 
   test('the Markdown twins are reachable directly', async ({ request }) => {

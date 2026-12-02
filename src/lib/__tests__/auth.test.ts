@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { STAFF, loadSite, signIn } from '@/test/site'
@@ -76,6 +79,34 @@ describe('the staff account', () => {
   })
 })
 
+describe('the made-up account of the browser tests', () => {
+  it('works in a local test run', async () => {
+    const { auth } = await loadSite({ env: { ADMIN_PASSWORD: 'e2e-not-a-real-password' } })
+    expect(await auth.checkCredentials(STAFF.username, auth.TEST_MODE_PASSWORD)).toBe(true)
+  })
+
+  it('is never an account on the deployed site', async () => {
+    const site = await loadSite({ production: true, env: { ADMIN_PASSWORD: 'e2e-not-a-real-password' } })
+    const { auth } = site
+
+    await expect(auth.checkCredentials(STAFF.username, auth.TEST_MODE_PASSWORD)).rejects.toMatchObject({
+      code: 'unavailable',
+    })
+    expect(await auth.sessionHash('A'.repeat(43))).toBeNull()
+    await expect(auth.startSession()).rejects.toMatchObject({ code: 'unavailable' })
+  })
+
+  it('is the password the test mode and the browser tests really use', async () => {
+    const { auth } = await loadSite()
+    const root = path.resolve(import.meta.dirname, '../../..')
+
+    expect(readFileSync(path.join(root, 'cloudflare.config.ts'), 'utf8')).toContain(
+      `ADMIN_PASSWORD: bindings.text("${auth.TEST_MODE_PASSWORD}")`
+    )
+    expect(readFileSync(path.join(root, 'e2e/helpers.ts'), 'utf8')).toContain(`password: '${auth.TEST_MODE_PASSWORD}'`)
+  })
+})
+
 describe('sessions', () => {
   it('starts with a random token, of which the database holds only a hash', async () => {
     const { auth, raw } = await loadSite()
@@ -122,7 +153,38 @@ describe('sessions', () => {
     await auth.startSession()
 
     expect(await auth.isSessionValid('A'.repeat(43))).toBe(false)
-    expect(await auth.isSessionValid(await auth.sessionHash('A'.repeat(43)))).toBe(false)
+    expect(await auth.isSessionValid((await auth.sessionHash('A'.repeat(43))) ?? undefined)).toBe(false)
+  })
+
+  it('ends every session when the staff password or name is changed', async () => {
+    const site = await loadSite()
+    const { auth } = site
+    const first = await auth.startSession()
+    const second = await auth.startSession()
+    expect(await auth.isSessionValid(first)).toBe(true)
+
+    site.env.ADMIN_PASSWORD = 'another long test passphrase 7310'
+    expect(await auth.isSessionValid(first)).toBe(false)
+    expect(await auth.isSessionValid(second)).toBe(false)
+
+    // Signing in with the new password works as before.
+    const fresh = await auth.startSession()
+    expect(await auth.isSessionValid(fresh)).toBe(true)
+
+    site.env.ADMIN_USERNAME = 'someone-new'
+    expect(await auth.isSessionValid(fresh)).toBe(false)
+  })
+
+  it('has no session at all while the staff account is not set up', async () => {
+    const site = await loadSite()
+    const { auth } = site
+    const token = await auth.startSession()
+
+    site.env.ADMIN_PASSWORD = ''
+    expect(await auth.isSessionValid(token)).toBe(false)
+    expect(await auth.sessionHash(token)).toBeNull()
+    await expect(auth.startSession()).rejects.toMatchObject({ code: 'unavailable' })
+    await expect(auth.endSession(token)).resolves.toBeUndefined()
   })
 
   it('never takes a cookie that is not token shaped to the database', async () => {

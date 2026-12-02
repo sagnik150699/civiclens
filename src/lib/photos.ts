@@ -150,13 +150,18 @@ export async function readPhoto(key: string): Promise<StoredObject | null> {
   return bucket.get(key);
 }
 
-/** Deletes a stored photo. A failure is logged and never stops the caller. */
-export async function removePhoto(key: string): Promise<void> {
+/**
+ * Deletes a stored photo and says whether it is gone. A failure is logged and
+ * never throws; deleting a photo that is not there counts as gone.
+ */
+export async function removePhoto(key: string): Promise<boolean> {
   const bucket = getPhotoBucket();
-  if (!bucket) return;
+  if (!bucket) return false;
   try {
     await bucket.delete(key);
+    return true;
   } catch (error) {
     console.error('A photo could not be deleted:', describeError(error));
+    return false;
   }
 }

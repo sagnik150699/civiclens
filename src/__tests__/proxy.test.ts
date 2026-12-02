@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { loadSite, signIn, type Site } from '@/test/site'
+import { loadSite, signIn, signInForm, type Site } from '@/test/site'
 
 /** What runs before the pages: sign-in redirects, Markdown versions and the QUERY search method. */
 const ORIGIN = 'https://civiclens.example'
@@ -24,6 +24,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -108,6 +109,53 @@ describe('Markdown versions of the pages', () => {
 
     const response = await call('/', { method: 'POST', headers: { accept: 'text/markdown' }, body: 'x' })
     expect(passedOn(response)).toBe(true)
+  })
+
+  it('marks both versions of those pages as depending on the Accept header', async () => {
+    const { default: nextConfig } = await import('../../next.config')
+    const rules = await nextConfig.headers!()
+
+    for (const page of ['/', '/privacy']) {
+      const rule = rules.find((candidate) => candidate.source === page)
+      expect(rule?.headers, page).toContainEqual({ key: 'Vary', value: 'Accept' })
+    }
+  })
+})
+
+describe('clean-up', () => {
+  it('deletes counts that are past their time on any page view, without waiting for a report', async () => {
+    const start = Date.UTC(2026, 11, 2, 8, 0)
+    vi.useFakeTimers({ toFake: ['Date'], now: start })
+    const site = await loadSite()
+    const { call } = await loadProxy(site)
+
+    // One wrong sign-in leaves counts behind.
+    await site.staff.login(undefined, signInForm('nobody', 'nothing'))
+    await site.settle()
+    expect(site.count(`SELECT COUNT(*) FROM counters`)).toBeGreaterThan(0)
+
+    vi.setSystemTime(start + 3 * 60 * 60 * 1000)
+    expect(passedOn(await call('/'))).toBe(true)
+    await site.settle()
+    expect(site.count(`SELECT COUNT(*) FROM counters`)).toBe(0)
+  })
+
+  it('is no trouble on a database nobody has used yet', async () => {
+    const site = await loadSite()
+    const { call } = await loadProxy(site)
+
+    expect(passedOn(await call('/privacy'))).toBe(true)
+    await site.settle()
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it('never holds a page up when the database is away', async () => {
+    const site = await loadSite()
+    const { call } = await loadProxy(site)
+    site.outage.database = true
+
+    expect(passedOn(await call('/'))).toBe(true)
+    await site.settle()
   })
 })
 

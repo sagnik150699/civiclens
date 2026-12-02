@@ -305,6 +305,27 @@ describe('limits', () => {
     expect(site.count(`SELECT COUNT(*) FROM issues`)).toBe(site.store.STORE_LIMITS.reports)
   })
 
+  it("does not use up a visitor's own reports for the day while the demo is full", async () => {
+    const site = await loadSite({ env: { BURST_LIMIT_PER_MINUTE: '5000' } })
+    await send(site)
+    site.raw.exec(`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${site.store.STORE_LIMITS.reports - 1})
+      INSERT INTO issues (id, created_at, category, description, address, status, priority, reason)
+      SELECT 'filler-' || i, i, 'pothole', 'filler', 'filler', 'Submitted', 'Medium', 'Awaiting review' FROM n
+    `)
+
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      expect((await send(site)).message).toBe('The demo is not taking new reports right now. Please try again later.')
+    }
+
+    // With room again, the visitor still has four of their five reports for the day.
+    site.raw.exec(`DELETE FROM issues WHERE id LIKE 'filler-%'`)
+    for (let report = 0; report < 4; report += 1) {
+      expect((await send(site)).success).toBe(true)
+    }
+    expect((await send(site)).message).toContain("today's limit")
+  })
+
   it('slows a burst from one visitor before reading the form', async () => {
     const site = await loadSite()
 

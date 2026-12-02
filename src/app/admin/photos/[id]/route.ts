@@ -41,7 +41,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
         // An uploaded file is shown as a picture and can do nothing else.
-        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
         'Cross-Origin-Resource-Policy': 'same-origin',
         'X-Robots-Tag': 'noindex',
       },

@@ -22,6 +22,7 @@ The site stands alone: apart from the owner's own name site it names and links t
 - Text a visitor typed is rendered as React text only: never as HTML, never in a Leaflet HTML popup.
 - Input schemas use `zod` (`src/lib/schemas.ts`); every action validates on the server.
 - JSON-LD goes through `jsonLd()` in `src/lib/json-ld.ts`.
+- Ask `isProduction()` in `src/lib/cf-env.ts` when a rule differs between the live site and a local run. Deploy with `npm run deploy` only.
 - Page URLs are fixed: add routes, never move or rename one.
 - The pages' text, their Markdown versions and agent search share one source: `src/lib/discovery.ts`.
 - Keep pages compact: the tool first, little empty space. No visitor cookies, no analytics.

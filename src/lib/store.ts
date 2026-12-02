@@ -158,7 +158,7 @@ export async function takeCount(
       .bind(period.key, bucket, subject, period.expiresAt, limit)
       .first<{ used: number }>()
   );
-  pruneWhenDue();
+  cleanUpWhenDue();
   return row !== null && limit > 0;
 }
 
@@ -414,9 +414,11 @@ let lastPruneAt = 0;
 
 /**
  * Deletes rows that are past their keep time: at most once an hour per Worker
- * instance, and allowed to finish after the response has gone out.
+ * instance, and allowed to finish after the response has gone out. Every
+ * count asks for it, and so does every page view, so the clean-up does not
+ * wait for the next report or sign-in.
  */
-function pruneWhenDue(): void {
+export function cleanUpWhenDue(): void {
   const now = Date.now();
   if (now - lastPruneAt < HOUR_MS) return;
   lastPruneAt = now;
@@ -424,9 +426,9 @@ function pruneWhenDue(): void {
 }
 
 async function prune(now: number): Promise<void> {
-  const db = getDb();
-  if (!db) return;
+  if (!getDb()) return;
   try {
+    const db = await openStore();
     await db.batch([
       db.prepare(`DELETE FROM counters WHERE expires_at <= ?1`).bind(now),
       db.prepare(`DELETE FROM staff_sessions WHERE expires_at <= ?1`).bind(now),

@@ -26,7 +26,7 @@ export async function getRequestContext(): Promise<RequestContext | null> {
     const { cookies, headers } = await import('next/headers');
     const [cookieStore, headerList] = await Promise.all([cookies(), headers()]);
 
-    const ip = headerList.get('cf-connecting-ip')?.trim() || (isProduction ? 'unknown' : '127.0.0.1');
+    const ip = headerList.get('cf-connecting-ip')?.trim() || (isProduction() ? 'unknown' : '127.0.0.1');
 
     return {
       ip,

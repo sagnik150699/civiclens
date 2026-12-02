@@ -40,7 +40,7 @@ export async function loadSite(options: SiteOptions = {}) {
   const outage = { database: false, bucket: false, request: false }
 
   vi.doMock('@/lib/cf-env', () => ({
-    isProduction: options.production === true,
+    isProduction: () => options.production === true,
     getDb: () => (outage.database ? undefined : database.db),
     getPhotoBucket: () => (outage.bucket ? undefined : photos.bucket),
     readEnv: (name: string) => env[name] || undefined,

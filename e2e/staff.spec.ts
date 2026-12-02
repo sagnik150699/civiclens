@@ -71,7 +71,7 @@ test.describe('the dashboard', () => {
       'x-robots-tag': 'noindex',
     });
     // The picture's own policy, not the looser one the pages get.
-    expect(asStaff.headers()['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(asStaff.headers()['content-security-policy']).toBe("default-src 'none'; frame-ancestors 'none'; sandbox");
     expect((await asStaff.body()).subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
 
     const stranger = await playwright.request.newContext({ baseURL });
