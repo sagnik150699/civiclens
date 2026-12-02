@@ -102,7 +102,6 @@ For Firebase App Hosting with GitHub rollouts, see [`docs/firebase-app-hosting.m
 For commercial licensing, rollout discussions, or an outright acquisition inquiry, contact:
 
 *   **Sagnik Bhattacharya**
-*   **Email**: [sagnikbhattacharya.com](mailto:sagnikbhattacharya.com)
 *   **Web**: [sagnikbhattacharya.com/contact](https://sagnikbhattacharya.com/contact)
 
 ## Built By
